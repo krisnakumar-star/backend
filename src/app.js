@@ -3,37 +3,49 @@ const cors = require("cors");
 
 const app = express();
 
-// ======================
-// MIDDLEWARE
-// ======================
-app.use(
-  cors({
-    origin: "*", // later restrict to frontend URL
-    credentials: true,
-  })
-);
-app.use(express.json());
+const allowedOrigins = (process.env.FRONTEND_URLS || process.env.FRONTEND_URL || "")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
 
-// 🔍 DEBUG MIDDLEWARE (OK to keep for now)
-app.use((req, res, next) => {
-  console.log("➡️", req.method, req.url);
-  console.log("📦 Body:", req.body);
-  next();
+app.use(cors({
+  origin(origin, callback) {
+    // Allow server-to-server requests and local tools without an Origin header.
+    if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+    return callback(new Error("Origin is not allowed by CORS"));
+  },
+  credentials: true,
+}));
+app.use(express.json({ limit: "1mb" }));
+app.use(express.urlencoded({ extended: true, limit: "1mb" }));
+
+app.get("/", (_req, res) => {
+  res.status(200).json({ success: true, message: "Local Treasure API is running" });
+});
+app.get("/health", (_req, res) => {
+  res.status(200).json({ success: true, status: "ok" });
 });
 
-// ======================
-// ROUTES
-// ======================
 app.use("/api/auth", require("./routes/authRoutes"));
 app.use("/api/places", require("./routes/placeRoutes"));
 app.use("/api/reviews", require("./routes/reviewRoutes"));
 app.use("/api/contact", require("./routes/contactRoutes"));
 
-// ======================
-// TEST ROUTE
-// ======================
-app.get("/", (req, res) => {
-  res.send("Local Treasure API is running 🚀");
+app.use((req, res) => {
+  res.status(404).json({ message: `Route not found: ${req.method} ${req.originalUrl}` });
+});
+
+app.use((error, _req, res, _next) => {
+  console.error("API error:", error.message);
+  if (error.name === "MulterError") {
+    return res.status(400).json({ message: error.message });
+  }
+  if (error.message === "Origin is not allowed by CORS") {
+    return res.status(403).json({ message: error.message });
+  }
+  return res.status(500).json({ message: "Internal server error" });
 });
 
 module.exports = app;
