@@ -39,7 +39,7 @@ app.use((req, res) => {
 
 app.use((error, _req, res, _next) => {
   console.error("API error:", error.message);
-  if (error.name === "MulterError") {
+  if (error.name === "MulterError" || error.message === "Only JPG and PNG images are allowed") {
     return res.status(400).json({ message: error.message });
   }
   if (error.message === "Origin is not allowed by CORS") {
