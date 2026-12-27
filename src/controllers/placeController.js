@@ -1,101 +1,88 @@
 const mongoose = require("mongoose");
 const Place = require("../models/placeModel");
 
-/* ================= ➕ ADD PLACE ================= */
+const allowedCategories = ["Cafe", "Food", "Nature", "Shop", "Art", "Nightlife", "Other"];
+const normalizeCategory = (value) => {
+  const match = allowedCategories.find((item) => item.toLowerCase() === String(value || "").trim().toLowerCase());
+  return match || null;
+};
+
 exports.addPlace = async (req, res) => {
   try {
-    const images = req.files?.map((file) => file.path) || [];
+    const { title, description, address, landmark, city, state, country } = req.body;
+    const category = normalizeCategory(req.body.category);
+    const missing = ["title", "description", "address", "landmark", "city", "state", "country"]
+      .filter((key) => !String(req.body[key] || "").trim());
 
-    const place = new Place({
-      title: req.body.title,
-      description: req.body.description,
-      category: req.body.category,
+    if (missing.length || !category) {
+      return res.status(400).json({
+        message: !category ? "A valid category is required" : `Missing required fields: ${missing.join(", ")}`,
+      });
+    }
+
+    const images = (req.files || []).map((file) => file.path).filter(Boolean);
+    const place = await Place.create({
+      title: title.trim(),
+      description: description.trim(),
+      category,
       images,
-      address: req.body.address,
-      landmark: req.body.landmark,
-      city: req.body.city.toLowerCase(),
-      state: req.body.state,
-      country: req.body.country,
+      address: address.trim(),
+      landmark: landmark.trim(),
+      city: city.trim().toLowerCase(),
+      state: state.trim(),
+      country: country.trim(),
       createdBy: req.user._id,
     });
 
-    const savedPlace = await place.save();
-
-    res.status(201).json({
-      message: "Place added successfully",
-      place: savedPlace,
-    });
+    return res.status(201).json({ message: "Place added successfully", place });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    console.error("ADD PLACE ERROR:", error.message);
+    return res.status(500).json({ message: "Unable to add this place" });
   }
 };
 
-/* ================= 🌍 GET ALL PLACES (PAGINATED) ================= */
 exports.getPlaces = async (req, res) => {
   try {
-    const {
-      page = 1,
-      limit = 6,
-      category,
-      city,
-      sort = "newest",
-    } = req.query;
-
+    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(50, Math.max(1, Number.parseInt(req.query.limit, 10) || 6));
+    const { category, city, sort = "newest" } = req.query;
     const query = {};
 
-    if (category && category !== "all") {
-      query.category = category;
+    if (category && String(category).toLowerCase() !== "all") {
+      const normalized = normalizeCategory(category);
+      if (!normalized) return res.status(400).json({ message: "Invalid category filter" });
+      query.category = normalized;
+    }
+    if (city && String(city).trim()) {
+      const escapedCity = String(city).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      query.city = new RegExp(escapedCity, "i");
     }
 
-    if (city) {
-      query.city = new RegExp(city, "i");
-    }
-
-    /* 🔃 SORTING */
-    let sortOption = { createdAt: -1 };
-    if (sort === "rating") {
-      sortOption = { avgRating: -1 };
-    }
-
-    const skip = (Number(page) - 1) * Number(limit);
-
+    const sortOption = sort === "rating" ? { avgRating: -1, createdAt: -1 } : { createdAt: -1 };
+    const skip = (page - 1) * limit;
     const [places, total] = await Promise.all([
-      Place.find(query)
-        .sort(sortOption)
-        .skip(skip)
-        .limit(Number(limit)),
+      Place.find(query).sort(sortOption).skip(skip).limit(limit).lean(),
       Place.countDocuments(query),
     ]);
 
-    res.json({
-      places,
-      page: Number(page),
-      pages: Math.ceil(total / Number(limit)),
-      total,
-    });
+    return res.json({ places, page, pages: Math.ceil(total / limit), total });
   } catch (error) {
-    console.error("GET PLACES ERROR:", error);
-    res.status(500).json({ message: error.message });
+    console.error("GET PLACES ERROR:", error.message);
+    return res.status(500).json({ message: "Unable to load places" });
   }
 };
 
-/* ================= 📍 GET PLACE BY ID ================= */
 exports.getPlaceById = async (req, res) => {
   try {
     const { id } = req.params;
-
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({ message: "Invalid place ID" });
     }
-
-    const place = await Place.findById(id);
-
-    if (!place) {
-      return res.status(404).json({ message: "Place not found" });
-    }
-
-    res.json(place);
+    const place = await Place.findById(id).lean();
+    if (!place) return res.status(404).json({ message: "Place not found" });
+    return res.json(place);
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    console.error("GET PLACE ERROR:", error.message);
+    return res.status(500).json({ message: "Unable to load this place" });
   }
 };
